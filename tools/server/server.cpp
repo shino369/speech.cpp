@@ -345,6 +345,64 @@ std::string task_flag(speech_task task, speech_option option) {
     return std::string("--") + task_prefix(task) + "." + option_flag(option).substr(2);
 }
 
+/** The tasks whose models can take voice files. */
+constexpr speech_task kVoiceTasks[] = {SPEECH_TASK_SYNTHESIS, SPEECH_TASK_DIALOGUE, SPEECH_TASK_RECOGNITION};
+
+/** The flag that adds a voice to one task's model alone: "--tts.add-voice". */
+std::string voice_flag(speech_task task) {
+    return std::string("--") + task_prefix(task) + ".add-voice";
+}
+
+struct TaskVoices {
+    speech_task task;
+    std::vector<std::pair<std::string, std::string>> voices;
+};
+
+/**
+ * Adds the voices the command line named: those of --add-voice to every loaded model that takes voice files, and those
+ * of --tts.add-voice, --asr.add-voice and --talk.add-voice to that task's model alone. The models are held only while
+ * this runs, for the reason give_defaults() states.
+ */
+void add_voices(ServedModels & models, const Loading & loading, const std::vector<TaskVoices> & task_voices) {
+    if (!loading.voices.empty()) {
+        std::vector<std::shared_ptr<Served>> takers;
+        for (const speech_task task : kVoiceTasks) {
+            const auto served = models.of(task);
+            if (served && speech_model_info_voice_files(served->info().get())) takers.push_back(served);
+        }
+        if (takers.empty()) {
+            throw UsageError("--add-voice adds voices to a model that takes voice files, and none is given");
+        }
+        for (const auto & [name, file] : loading.voices) {
+            for (const auto & served : takers) {
+                try {
+                    served->add_voice(name, file);
+                } catch (const Failure & e) {
+                    // A voice file or recording one of several voice-taking models refuses goes to the other with its task's prefix.
+                    const bool model_refusal = e.code() == speech_status_name(SPEECH_ERROR_MODEL_FILE) ||
+                                               e.code() == speech_status_name(SPEECH_ERROR_INVALID_ARGUMENT) ||
+                                               e.code() == speech_status_name(SPEECH_ERROR_UNSUPPORTED) ||
+                                               e.code() == speech_status_name(SPEECH_ERROR_OUT_OF_RANGE);
+                    if (takers.size() < 2 || !model_refusal) throw;
+                    std::string prefixed;
+                    for (const auto & s : takers) {
+                        prefixed += (prefixed.empty() ? "" : " or ") + voice_flag(speech_model_info_task(s->info().get()));
+                    }
+                    throw Failure(e.code(), e.option(), std::string(e.what()) + "; --add-voice adds the voice to every model given that takes voice "
+                                                        "files, and " + prefixed + " to one alone");
+                }
+            }
+        }
+    }
+    for (const TaskVoices & tv : task_voices) {
+        const auto served = models.of(tv.task);
+        if (!served) {
+            throw UsageError(voice_flag(tv.task) + " adds a voice to the " + std::string(task_name(tv.task)) + " model, and none is given");
+        }
+        for (const auto & [name, file] : tv.voices) served->add_voice(name, file);
+    }
+}
+
 /**
  * Gives each model the command line named its defaults: the request options given without a task's prefix that it
  * takes, and those given with its task's prefix, which win over them. An option that no model given takes, or one given
@@ -410,6 +468,11 @@ int run_serve(const CommandLine & line, FILE *) {
         throw UsageError(no_model_message("serve MODEL [options]", ModelKind::Any) + "\nOr give --open, and pick the models on the page.");
     }
     const Loading loading = line.loading(true);
+    std::vector<TaskVoices> task_voices;
+    for (const speech_task task : kVoiceTasks) {
+        auto own = line.voices(voice_flag(task));
+        if (!own.empty()) task_voices.push_back({task, std::move(own)});
+    }
     ServedModels models(loading);
     const std::string logo = terminal::logo();
     std::fprintf(stderr, "%s%s %s\n\n", logo.empty() ? "" : (logo + " ").c_str(), terminal::paint(terminal::Color::Bold, "speech.cpp").c_str(),
@@ -422,21 +485,7 @@ int run_serve(const CommandLine & line, FILE *) {
         status.done(model_row(*served));
     }
     if (line.args.empty()) std::fprintf(stderr, "  %s\n", terminal::paint(terminal::Color::Gray, "No model yet: pick one of each task on the page").c_str());
-    if (!loading.voices.empty()) {
-        // A recognition model takes the voices only where it follows a speaker (focus mode), and is left out otherwise.
-        std::vector<std::shared_ptr<Served>> takers;
-        for (const speech_task task : {SPEECH_TASK_SYNTHESIS, SPEECH_TASK_DIALOGUE, SPEECH_TASK_RECOGNITION}) {
-            const auto served = models.of(task);
-            if (served && (task != SPEECH_TASK_RECOGNITION || speech_model_info_voice_files(served->info().get()))) takers.push_back(served);
-        }
-        if (takers.empty()) {
-            throw UsageError("--add-voice adds voices to the synthesis and the dialogue model, and to a recognition model with focus mode, and "
-                             "none is given");
-        }
-        for (const auto & [name, file] : loading.voices) {
-            for (const auto & served : takers) served->add_voice(name, file);
-        }
-    }
+    add_voices(models, loading, task_voices);
     give_defaults(models, line);
     for (const auto & served : models.all()) {
         if (served->defaults().empty()) continue;
@@ -485,8 +534,9 @@ Command serve_command() {
     c.summary = "serve models over HTTP with OpenAI's audio API, and a page to try them";
     c.description =
         "Loads each MODEL, one model of each task at most (synthesis, recognition, detection, diarization, enhancement\n"
-        "and dialogue), warmed up unless --no-warmup, adds the voices of --add-voice to the synthesis and the dialogue\n"
-        "model and to a recognition model with focus mode, whose transcriptions follow the speaker of their \"voice\",\n"
+        "and dialogue), warmed up unless --no-warmup, adds the voices of --add-voice to each model given that takes voice\n"
+        "files (or to one task alone with --tts.add-voice, --asr.add-voice or --talk.add-voice), whose recognition model\n"
+        "with focus mode follows the speaker of their \"voice\",\n"
         "and serves them over HTTP: POST /v1/audio/speech, POST /v1/audio/transcriptions, which with\n"
         "chunking_strategy recognizes the regions where the detection model finds speech and with response_format\n"
         "diarized_json gives each its speakers, POST /v1/audio/enhancements, speech.cpp's own, which enhances a WAV file,\n"
@@ -505,6 +555,9 @@ Command serve_command() {
         {"--open", "", false, "open the page in the browser once the server listens"},
         {"--cors-origin", "ORIGIN|*", true, "an origin a web page may call the server from, or * for any"},
         add_voice_flag(),
+        {"--tts.add-voice", "NAME=FILE", true, "add a voice to the synthesis model alone"},
+        {"--asr.add-voice", "NAME=FILE", true, "add a voice to a recognition model with focus mode alone"},
+        {"--talk.add-voice", "NAME=FILE", true, "add a voice to the dialogue model alone"},
         device_flag("auto (the first GPU, or the CPU without one), gpu, cpu or a name `speech devices` lists; a detection model "
                     "runs on the CPU"),
         threads_flag(),

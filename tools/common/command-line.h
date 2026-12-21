@@ -97,6 +97,8 @@ public:
     std::vector<std::string> values(const std::string & flag) const;
     /** The value of a flag read as a whole number, or `absent`; any other text is a UsageError. */
     std::optional<int> integer(const std::string & flag) const;
+    /** The NAME=FILE voices given with `flag`, in their order; a value without both parts is a UsageError. */
+    std::vector<std::pair<std::string, std::string>> voices(const std::string & flag = "--add-voice") const;
 
     /**
      * The model loading the command line asks for: --device, or `device` when it is not given, --threads and the

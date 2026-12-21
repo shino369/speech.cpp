@@ -545,7 +545,8 @@ how to update it (run the installer, or pull and build again). Without the netwo
 
 ```
 speech serve [MODEL...] [--open] [--host 127.0.0.1] [--port 8080] [--cors-origin ORIGIN|*]...
-             [--add-voice NAME=FILE]... [--device NAME] [--threads N] [--no-warmup] [request options]
+             [--add-voice NAME=FILE]... [--tts.add-voice|--asr.add-voice|--talk.add-voice NAME=FILE]...
+             [--device NAME] [--threads N] [--no-warmup] [request options]
 speech worker MODEL [--add-voice NAME=FILE]... [--device NAME] [--threads N] [--no-warmup] [request options]
 ```
 
@@ -561,4 +562,6 @@ An option that no model given takes, or a value out of its range, stops the prog
 `speech serve` gives a flag to every model given that takes the option. With the prefix `tts.`, `asr.`, `vad.`,
 `diarize.`, `enhance.` or `talk.`, the flag goes to the synthesis, recognition, detection, diarization, enhancement or
 dialogue model alone, and wins over the same flag without a prefix:
-`speech serve qwen3-tts-0.6b qwen3-asr-0.6b --language ja --asr.language auto`.
+`speech serve qwen3-tts-0.6b qwen3-asr-0.6b --language ja --asr.language auto`. Likewise, `--tts.add-voice`,
+`--asr.add-voice` and `--talk.add-voice` add a voice to that task's model alone, where `--add-voice` adds it to every
+model given that takes voice files.

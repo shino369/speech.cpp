@@ -6,7 +6,8 @@ try models.
 
 ```
 speech serve [MODEL...] [--open] [--host 127.0.0.1] [--port 8080] [--cors-origin ORIGIN|*]...
-             [--add-voice NAME=FILE]... [--device NAME] [--threads N] [--no-warmup] [request options]
+             [--add-voice NAME=FILE]... [--tts.add-voice|--asr.add-voice|--talk.add-voice NAME=FILE]...
+             [--device NAME] [--threads N] [--no-warmup] [request options]
 ```
 
 ```sh
@@ -18,6 +19,7 @@ speech serve qwen3-asr-1.7b silero-vad re-use         # transcriptions with nois
 speech serve haru-4b --add-voice me=me.wav            # conversations at /v1/dialogue, in the voice of a recording
 speech serve irodori-tts-mf --add-voice me=me.voice.gguf --cors-origin http://localhost:5173
 speech serve irodori-tts-mf --steps 8 --add-voice me=me.voice.gguf  # 8 steps unless a request sets steps
+speech serve irodori-tts-v5 haas-ja-v1.5 --tts.add-voice me=me.voice.gguf  # voice for the synthesis model alone
 speech serve qwen3-tts-0.6b qwen3-asr-0.6b --language ja --asr.language auto
 ```
 
@@ -57,7 +59,8 @@ machines, the client's address.
 | `--port N` | the port, 8080 unless given, or 0 for any free one |
 | `--open` | open the page in the browser once the server listens; without a MODEL the server starts with none |
 | `--cors-origin ORIGIN` | an origin a web page may call the server from, such as `http://localhost:5173`, or `*` for any; repeatable |
-| `--add-voice NAME=FILE` | add a voice to the synthesis model, the dialogue model and a recognition model with focus mode (Haas-ja-v1.5), where given, from a voice file or a WAVE file; repeatable |
+| `--add-voice NAME=FILE` | add a voice to every model given that takes voice files (Irodori-TTS, Drama 3, Haru, Haas-ja-v1.5), from a voice file or a WAVE file; repeatable |
+| `--tts.add-voice`, `--asr.add-voice`, `--talk.add-voice NAME=FILE` | add a voice to the synthesis, recognition (focus mode) or dialogue model alone; use these when serving two models that take voice files, since voice files are specific to one family; repeatable |
 | `--device`, `--threads`, `--no-warmup` | as for the worker, for every model the server loads, the page's included, but the detection model, which runs on the CPU with one thread |
 | a request option, such as `--steps 8` or `--language ja` | the default of every request that does not set it, for each model given that takes it ([cli.md](cli.md#speech-serve-and-speech-worker)). The detection model's options, such as `--threshold`, replace OpenAI's `server_vad` defaults in `chunking_strategy` and Realtime turn detection |
 | `--tts.`, `--asr.`, `--vad.`, `--diarize.`, `--enhance.` or `--talk.` and a request option, such as `--asr.language en` | the same for the synthesis, recognition, detection, diarization, enhancement or dialogue model alone. A model the page loads later keeps its own defaults |

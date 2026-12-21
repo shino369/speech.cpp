@@ -220,19 +220,38 @@ elif info["task"] == "synthesis":
     if out:
         raise SystemExit(f"the server wrote to stdout: {out[:200]!r}")
     for flag in ("--seed", "--tts.seed"):
-        seeded = Server(speech, [model, *options, flag, "11"])
+        voice_opts = ["--tts.add-voice" if o == "--add-voice" else o for o in options] if flag == "--tts.seed" else options
+        seeded = Server(speech, [model, *voice_opts, flag, "11"])
         status, headers, body = seeded.post_json("/v1/audio/speech", {"input": TEXT, "voice": voice})
         assert status == 200 and headers["x-speech-seed"] == "11" and wav_data(body) == pcm, (flag, status, headers)
         assert seeded.post_json("/v1/audio/speech", {"input": TEXT, "voice": voice, "seed": 5})[1]["x-speech-seed"] == "5"
         listed = json.loads(seeded.call("GET", "/v1/models")[2])["data"][0]
         assert listed["defaults"] == {"seed": 11} and listed["speech"] == info, (flag, listed["defaults"])
         seeded.stop()
-    for flags, code, says in ((["--timestamps"], 1, "unsupported (timestamps)"), (["--asr.language", "ja"], 2, "--asr.language sets a default")):
+    for flags, code, says in ((["--timestamps"], 1, "unsupported (timestamps)"), (["--asr.language", "ja"], 2, "--asr.language sets a default"),
+                              (["--asr.add-voice", "x=x.wav"], 2, "--asr.add-voice adds a voice"),
+                              (["--tts.add-voice", "bad"], 2, "--tts.add-voice takes NAME=FILE")):
         refused = subprocess.run([speech, "serve", model, *options, *flags, "--port", "0"], stdin=subprocess.DEVNULL,
                                  capture_output=True, text=True, timeout=300)
         assert refused.returncode == code and says in refused.stderr, (flags, refused.returncode, refused.stderr[-300:])
+    if recognizer and added:
+        rec_info = json.loads(subprocess.run([speech, "info", recognizer, "--json"], stdout=subprocess.PIPE, check=True).stdout)
+        tts_voice_opts = ["--tts.add-voice" if o == "--add-voice" else o for o in options]
+        no_warmup = [] if "--no-warmup" in options else ["--no-warmup"]
+        gguf_added = any(i > 0 and options[i - 1] == "--add-voice" and o.endswith(".gguf") for i, o in enumerate(options))
+        if rec_info.get("voice_files") and gguf_added:
+            refused = subprocess.run([speech, "serve", model, recognizer, *options, *no_warmup, "--port", "0"], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=300)
+            assert refused.returncode == 1 and "--tts.add-voice or --asr.add-voice" in refused.stderr, (refused.returncode, refused.stderr[-300:])
+        both = Server(speech, [model, recognizer, *tts_voice_opts, *no_warmup])
+        listed = json.loads(both.call("GET", "/v1/models")[2])["data"]
+        by_task = {m["speech"]["task"]: m["speech"] for m in listed}
+        assert [v["name"] for v in by_task["synthesis"]["voices"]][-len(added):] == added, by_task["synthesis"]["voices"]
+        rec_voice_opt = next((o for o in by_task["recognition"]["options"] if o["name"] == "voice"), None)
+        assert not rec_voice_opt or not any(v in added for v in rec_voice_opt.get("choices", [])), rec_voice_opt
+        both.stop()
     print("--seed 11 and --tts.seed 11: /v1/models' defaults, a request without a seed spoke seed 11's audio and one with seed 5 "
-          "kept it; --timestamps, which no model given takes, and --asr.language without a recognition model, refused at start")
+          "kept it; --timestamps, which no model given takes, and --asr.language / --asr.add-voice without a recognition model, refused at start")
     # A text of one sentence is one request, and so is a text of several on a model that reads a text in one request.
     by_sentence = speaks_by_sentence(info)
     TWO = TEXT + "二つ目の文です。"

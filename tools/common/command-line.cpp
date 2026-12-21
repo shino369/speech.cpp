@@ -40,6 +40,9 @@ std::string meant(const Command & command, const std::string & name) {
     const size_t dot = name.find('.');
     if (command.task_options && dot != std::string::npos) {
         flags.clear();
+        for (const Flag & f : command.flags) {
+            if (f.name.find('.') != std::string::npos) flags.push_back(f.name);
+        }
         for (speech_task t : {SPEECH_TASK_SYNTHESIS, SPEECH_TASK_RECOGNITION, SPEECH_TASK_DETECTION, SPEECH_TASK_DIARIZATION, SPEECH_TASK_ENHANCEMENT}) {
             for (speech_option o : vocabulary()) flags.push_back(std::string("--") + task_prefix(t) + "." + option_flag(o).substr(2));
         }
@@ -86,19 +89,25 @@ std::optional<int> CommandLine::integer(const std::string & flag) const {
     return (int) v;
 }
 
+std::vector<std::pair<std::string, std::string>> CommandLine::voices(const std::string & flag) const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const std::string & v : values(flag)) {
+        const size_t eq = v.find('=');
+        if (eq == std::string::npos || eq == 0 || eq + 1 == v.size()) {
+            throw UsageError(flag + " takes NAME=FILE, a voice's name and its voice file or WAVE file, not \"" + v + "\"");
+        }
+        out.push_back({v.substr(0, eq), v.substr(eq + 1)});
+    }
+    return out;
+}
+
 Loading CommandLine::loading(bool warmup, const std::optional<std::string> & device) const {
     Loading out;
     out.device = value("--device");
     if (!out.device) out.device = device;
     out.threads = integer("--threads");
     out.warmup = warmup && !has("--no-warmup");
-    for (const std::string & v : values("--add-voice")) {
-        const size_t eq = v.find('=');
-        if (eq == std::string::npos || eq == 0 || eq + 1 == v.size()) {
-            throw UsageError("--add-voice takes NAME=FILE, a voice's name and its voice file or WAVE file, not \"" + v + "\"");
-        }
-        out.voices.push_back({v.substr(0, eq), v.substr(eq + 1)});
-    }
+    out.voices = voices();
     return out;
 }
 
